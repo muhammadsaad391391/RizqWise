@@ -22,6 +22,7 @@ import {
   Sparkles,
   Wallet,
   Lock,
+  ShieldCheck,
 } from 'lucide-react';
 import { format, addMonths, subMonths } from 'date-fns';
 
@@ -53,6 +54,7 @@ export function AppLayout({ children }: AppLayoutProps) {
     { label: 'My Funds', href: '/funds', icon: Layers },
     { label: 'Transactions', href: '/transactions', icon: Receipt },
     { label: 'Reports', href: '/reports', icon: BarChart3 },
+    { label: 'Trust & Lending', href: '/trust-ledger', icon: ShieldCheck },
     { label: 'Settings', href: '/settings', icon: Settings },
   ];
 
@@ -171,6 +173,7 @@ export function AppLayout({ children }: AppLayoutProps) {
                   {pathname === '/transactions' && 'Transaction Ledger'}
                   {pathname === '/reports' && 'Reports & Analytics'}
                   {pathname === '/settings' && 'App Settings & Rules'}
+                  {pathname === '/trust-ledger' && 'Trust & Lending Ledger'}
                 </h2>
               </div>
             </div>
@@ -321,13 +324,13 @@ export function AppLayout({ children }: AppLayoutProps) {
           </Link>
 
           <Link
-            href="/reports"
+            href="/trust-ledger"
             className={`flex flex-col items-center py-1.5 px-3 rounded-lg text-center transition-colors ${
-              pathname === '/reports' ? 'text-amber-600 font-bold' : 'text-slate-500'
+              pathname === '/trust-ledger' ? 'text-teal-600 font-bold' : 'text-slate-500'
             }`}
           >
-            <BarChart3 className="w-5 h-5" />
-            <span className="text-[10px] mt-0.5">Reports</span>
+            <ShieldCheck className="w-5 h-5" />
+            <span className="text-[10px] mt-0.5">Trust</span>
           </Link>
         </div>
       </div>

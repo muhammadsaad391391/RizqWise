@@ -176,6 +176,59 @@ export interface TransactionPostBalance {
   fundBalancesAfter: Record<string, number>;
 }
 
+// ─── Amanah (Trust Funds held on behalf of others) ───────────────────────────
+// Money someone else has kept with you. NEVER counts in your personal balance.
+export interface AmanahEntry {
+  id: string;
+  personName: string;          // Who this money belongs to
+  description: string;         // What it is / why they kept it
+  amount: number;              // Original amount received
+  amountReturned: number;      // How much has been returned so far
+  remainingAmount: number;     // amount - amountReturned
+  dateReceived: string;        // YYYY-MM-DD
+  dueDate?: string;            // When they expect it back (optional)
+  status: 'holding' | 'returned' | 'partial';
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AmanahReturn {
+  id: string;
+  amanahId: string;
+  amount: number;
+  date: string;                // YYYY-MM-DD
+  notes?: string;
+  createdAt: string;
+}
+
+// ─── Lending (Money you lent to someone) ─────────────────────────────────────
+// Money you gave out as a loan. NOT deducted from your funds (you decide that).
+// Purely a tracker for what others owe you.
+export interface LendingEntry {
+  id: string;
+  personName: string;          // Who borrowed from you
+  description: string;         // Purpose of the loan
+  amount: number;              // Original amount lent
+  amountRecovered: number;     // How much has been returned
+  remainingAmount: number;     // amount - amountRecovered
+  dateLent: string;            // YYYY-MM-DD
+  dueDate?: string;            // When they said they'll return it (optional)
+  status: 'active' | 'settled' | 'partial' | 'written_off';
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LendingRepayment {
+  id: string;
+  lendingId: string;
+  amount: number;
+  date: string;                // YYYY-MM-DD
+  notes?: string;
+  createdAt: string;
+}
+
 export interface DashboardSummary {
   totalBalance: number;
   periodIncome: number;

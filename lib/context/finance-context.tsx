@@ -14,6 +14,10 @@ import {
   CustomStatMetric,
   CategoryLoan,
   TransactionPostBalance,
+  AmanahEntry,
+  AmanahReturn,
+  LendingEntry,
+  LendingRepayment,
 } from '@/types/finance';
 import { DEFAULT_FUNDS, DEFAULT_CATEGORIES, DEFAULT_SETTINGS } from '@/lib/initial-data';
 import {
@@ -121,6 +125,47 @@ interface FinanceContextType {
   updateCustomStat: (id: string, stat: Partial<CustomStatMetric>) => { success: boolean; error?: string };
   deleteCustomStat: (id: string) => { success: boolean };
   runningBalances: Record<string, TransactionPostBalance>;
+
+  // ─── Amanah (Trust Funds) ───────────────────────────────────────────────────
+  amanahEntries: AmanahEntry[];
+  amanahReturns: AmanahReturn[];
+  addAmanah: (entry: {
+    personName: string;
+    description: string;
+    amount: number;
+    dateReceived: string;
+    dueDate?: string;
+    notes?: string;
+  }) => { success: boolean; error?: string };
+  updateAmanah: (id: string, updated: Partial<AmanahEntry>) => { success: boolean; error?: string };
+  deleteAmanah: (id: string) => { success: boolean };
+  recordAmanahReturn: (ret: {
+    amanahId: string;
+    amount: number;
+    date: string;
+    notes?: string;
+  }) => { success: boolean; error?: string };
+
+  // ─── Lending (Money you lent out) ──────────────────────────────────────────
+  lendingEntries: LendingEntry[];
+  lendingRepayments: LendingRepayment[];
+  addLending: (entry: {
+    personName: string;
+    description: string;
+    amount: number;
+    dateLent: string;
+    dueDate?: string;
+    notes?: string;
+  }) => { success: boolean; error?: string };
+  updateLending: (id: string, updated: Partial<LendingEntry>) => { success: boolean; error?: string };
+  deleteLending: (id: string) => { success: boolean };
+  recordLendingRepayment: (rep: {
+    lendingId: string;
+    amount: number;
+    date: string;
+    notes?: string;
+  }) => { success: boolean; error?: string };
+  writtenOffLending: (id: string) => { success: boolean };
 }
 
 const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
@@ -135,6 +180,34 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [selectedMonth, setSelectedMonth] = useState<Date>(new Date());
+
+  // ─── Amanah & Lending state ──────────────────────────────────────────────
+  const [amanahEntries, setAmanahEntries] = useState<AmanahEntry[]>([]);
+  const [amanahReturns, setAmanahReturns] = useState<AmanahReturn[]>([]);
+  const [lendingEntries, setLendingEntries] = useState<LendingEntry[]>([]);
+  const [lendingRepayments, setLendingRepayments] = useState<LendingRepayment[]>([]);
+
+  const TRUST_STORAGE_KEY = 'rizqwise_trust_v1';
+
+  const persistTrustState = useCallback((
+    newAE: AmanahEntry[],
+    newAR: AmanahReturn[],
+    newLE: LendingEntry[],
+    newLR: LendingRepayment[],
+  ) => {
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(TRUST_STORAGE_KEY, JSON.stringify({
+          amanahEntries: newAE,
+          amanahReturns: newAR,
+          lendingEntries: newLE,
+          lendingRepayments: newLR,
+        }));
+      }
+    } catch (e) {
+      console.error('Failed to save trust/lending state:', e);
+    }
+  }, []);
 
   // Save changes to API and localStorage
   const persistState = useCallback(
@@ -237,6 +310,18 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
             if (parsed.settings) {
               setSettings(parsed.settings);
             }
+            if (parsed.amanahEntries && Array.isArray(parsed.amanahEntries)) {
+              setAmanahEntries(parsed.amanahEntries);
+            }
+            if (parsed.amanahReturns && Array.isArray(parsed.amanahReturns)) {
+              setAmanahReturns(parsed.amanahReturns);
+            }
+            if (parsed.lendingEntries && Array.isArray(parsed.lendingEntries)) {
+              setLendingEntries(parsed.lendingEntries);
+            }
+            if (parsed.lendingRepayments && Array.isArray(parsed.lendingRepayments)) {
+              setLendingRepayments(parsed.lendingRepayments);
+            }
             hasLocalData = true;
           }
         } catch (e) {
@@ -330,6 +415,22 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       }
 
       setIsLoading(false);
+
+      // Load trust/lending data from separate localStorage key
+      try {
+        if (typeof window !== 'undefined') {
+          const trustCached = localStorage.getItem('rizqwise_trust_v1');
+          if (trustCached) {
+            const tp = JSON.parse(trustCached);
+            if (tp.amanahEntries) setAmanahEntries(tp.amanahEntries);
+            if (tp.amanahReturns) setAmanahReturns(tp.amanahReturns);
+            if (tp.lendingEntries) setLendingEntries(tp.lendingEntries);
+            if (tp.lendingRepayments) setLendingRepayments(tp.lendingRepayments);
+          }
+        }
+      } catch (e) {
+        console.error('Failed to load trust/lending data:', e);
+      }
     }
 
     loadData();
@@ -1507,6 +1608,183 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     }
   }, [settings, funds, transactions, categories, persistState]);
 
+  // ─────────────────────────────────────────────────────────────────────────
+  // AMANAH (Trust Funds) CRUD
+  // ─────────────────────────────────────────────────────────────────────────
+  const addAmanah = useCallback((entry: {
+    personName: string;
+    description: string;
+    amount: number;
+    dateReceived: string;
+    dueDate?: string;
+    notes?: string;
+  }): { success: boolean; error?: string } => {
+    if (!entry.personName.trim()) return { success: false, error: 'Person name is required.' };
+    if (!entry.amount || entry.amount <= 0) return { success: false, error: 'Amount must be positive.' };
+    const now = new Date().toISOString();
+    const newEntry: AmanahEntry = {
+      id: `amanah-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      personName: entry.personName.trim(),
+      description: entry.description.trim(),
+      amount: entry.amount,
+      amountReturned: 0,
+      remainingAmount: entry.amount,
+      dateReceived: entry.dateReceived,
+      dueDate: entry.dueDate,
+      status: 'holding',
+      notes: entry.notes,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const updated = [...amanahEntries, newEntry];
+    setAmanahEntries(updated);
+    persistTrustState(updated, amanahReturns, lendingEntries, lendingRepayments);
+    return { success: true };
+  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+
+  const updateAmanah = useCallback((id: string, updated: Partial<AmanahEntry>): { success: boolean; error?: string } => {
+    const newList = amanahEntries.map((e) => e.id === id ? { ...e, ...updated, updatedAt: new Date().toISOString() } : e);
+    setAmanahEntries(newList);
+    persistTrustState(newList, amanahReturns, lendingEntries, lendingRepayments);
+    return { success: true };
+  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+
+  const deleteAmanah = useCallback((id: string): { success: boolean } => {
+    const newEntries = amanahEntries.filter((e) => e.id !== id);
+    const newReturns = amanahReturns.filter((r) => r.amanahId !== id);
+    setAmanahEntries(newEntries);
+    setAmanahReturns(newReturns);
+    persistTrustState(newEntries, newReturns, lendingEntries, lendingRepayments);
+    return { success: true };
+  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+
+  const recordAmanahReturn = useCallback((ret: {
+    amanahId: string;
+    amount: number;
+    date: string;
+    notes?: string;
+  }): { success: boolean; error?: string } => {
+    const entry = amanahEntries.find((e) => e.id === ret.amanahId);
+    if (!entry) return { success: false, error: 'Amanah entry not found.' };
+    if (ret.amount <= 0) return { success: false, error: 'Return amount must be positive.' };
+    if (ret.amount > entry.remainingAmount) return { success: false, error: `Cannot return more than remaining (${entry.remainingAmount}).` };
+    const now = new Date().toISOString();
+    const newReturn: AmanahReturn = {
+      id: `amanah-ret-${Date.now()}`,
+      amanahId: ret.amanahId,
+      amount: ret.amount,
+      date: ret.date,
+      notes: ret.notes,
+      createdAt: now,
+    };
+    const newReturns = [...amanahReturns, newReturn];
+    const newAmountReturned = entry.amountReturned + ret.amount;
+    const newRemaining = entry.amount - newAmountReturned;
+    const newStatus: AmanahEntry['status'] = newRemaining <= 0 ? 'returned' : 'partial';
+    const newEntries = amanahEntries.map((e) =>
+      e.id === ret.amanahId
+        ? { ...e, amountReturned: newAmountReturned, remainingAmount: newRemaining, status: newStatus, updatedAt: now }
+        : e
+    );
+    setAmanahReturns(newReturns);
+    setAmanahEntries(newEntries);
+    persistTrustState(newEntries, newReturns, lendingEntries, lendingRepayments);
+    return { success: true };
+  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // LENDING (Money you lent out) CRUD
+  // ─────────────────────────────────────────────────────────────────────────
+  const addLending = useCallback((entry: {
+    personName: string;
+    description: string;
+    amount: number;
+    dateLent: string;
+    dueDate?: string;
+    notes?: string;
+  }): { success: boolean; error?: string } => {
+    if (!entry.personName.trim()) return { success: false, error: 'Person name is required.' };
+    if (!entry.amount || entry.amount <= 0) return { success: false, error: 'Amount must be positive.' };
+    const now = new Date().toISOString();
+    const newEntry: LendingEntry = {
+      id: `lending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      personName: entry.personName.trim(),
+      description: entry.description.trim(),
+      amount: entry.amount,
+      amountRecovered: 0,
+      remainingAmount: entry.amount,
+      dateLent: entry.dateLent,
+      dueDate: entry.dueDate,
+      status: 'active',
+      notes: entry.notes,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const updated = [...lendingEntries, newEntry];
+    setLendingEntries(updated);
+    persistTrustState(amanahEntries, amanahReturns, updated, lendingRepayments);
+    return { success: true };
+  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+
+  const updateLending = useCallback((id: string, updated: Partial<LendingEntry>): { success: boolean; error?: string } => {
+    const newList = lendingEntries.map((e) => e.id === id ? { ...e, ...updated, updatedAt: new Date().toISOString() } : e);
+    setLendingEntries(newList);
+    persistTrustState(amanahEntries, amanahReturns, newList, lendingRepayments);
+    return { success: true };
+  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+
+  const deleteLending = useCallback((id: string): { success: boolean } => {
+    const newEntries = lendingEntries.filter((e) => e.id !== id);
+    const newRepayments = lendingRepayments.filter((r) => r.lendingId !== id);
+    setLendingEntries(newEntries);
+    setLendingRepayments(newRepayments);
+    persistTrustState(amanahEntries, amanahReturns, newEntries, newRepayments);
+    return { success: true };
+  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+
+  const recordLendingRepayment = useCallback((rep: {
+    lendingId: string;
+    amount: number;
+    date: string;
+    notes?: string;
+  }): { success: boolean; error?: string } => {
+    const entry = lendingEntries.find((e) => e.id === rep.lendingId);
+    if (!entry) return { success: false, error: 'Lending entry not found.' };
+    if (rep.amount <= 0) return { success: false, error: 'Repayment amount must be positive.' };
+    if (rep.amount > entry.remainingAmount) return { success: false, error: `Cannot recover more than remaining (${entry.remainingAmount}).` };
+    const now = new Date().toISOString();
+    const newRep: LendingRepayment = {
+      id: `lending-rep-${Date.now()}`,
+      lendingId: rep.lendingId,
+      amount: rep.amount,
+      date: rep.date,
+      notes: rep.notes,
+      createdAt: now,
+    };
+    const newRepayments = [...lendingRepayments, newRep];
+    const newAmountRecovered = entry.amountRecovered + rep.amount;
+    const newRemaining = entry.amount - newAmountRecovered;
+    const newStatus: LendingEntry['status'] = newRemaining <= 0 ? 'settled' : 'partial';
+    const newEntries = lendingEntries.map((e) =>
+      e.id === rep.lendingId
+        ? { ...e, amountRecovered: newAmountRecovered, remainingAmount: newRemaining, status: newStatus, updatedAt: now }
+        : e
+    );
+    setLendingRepayments(newRepayments);
+    setLendingEntries(newEntries);
+    persistTrustState(amanahEntries, amanahReturns, newEntries, newRepayments);
+    return { success: true };
+  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+
+  const writtenOffLending = useCallback((id: string): { success: boolean } => {
+    const newList = lendingEntries.map((e) =>
+      e.id === id ? { ...e, status: 'written_off' as const, updatedAt: new Date().toISOString() } : e
+    );
+    setLendingEntries(newList);
+    persistTrustState(amanahEntries, amanahReturns, newList, lendingRepayments);
+    return { success: true };
+  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+
   return (
     <FinanceContext.Provider
       value={{
@@ -1552,6 +1830,21 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         updateCustomStat,
         deleteCustomStat,
         runningBalances,
+        // Amanah (Trust)
+        amanahEntries,
+        amanahReturns,
+        addAmanah,
+        updateAmanah,
+        deleteAmanah,
+        recordAmanahReturn,
+        // Lending
+        lendingEntries,
+        lendingRepayments,
+        addLending,
+        updateLending,
+        deleteLending,
+        recordLendingRepayment,
+        writtenOffLending,
       }}
     >
       {children}
