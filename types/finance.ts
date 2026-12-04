@@ -30,6 +30,8 @@ export interface IncomeTransaction {
   notes?: string;
   allocationMethod: 'automatic' | 'manual' | 'none';
   allocations: FundAllocationSnapshot[];
+  isLendingRecovery?: boolean;
+  externalLendingId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -48,6 +50,8 @@ export interface ExpenseTransaction {
   isLoanRepayment?: boolean;
   loanId?: string;
   repaidToFundId?: string;
+  isExternalLending?: boolean;
+  externalLendingId?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -203,8 +207,8 @@ export interface AmanahReturn {
 }
 
 // ─── Lending (Money you lent to someone) ─────────────────────────────────────
-// Money you gave out as a loan. NOT deducted from your funds (you decide that).
-// Purely a tracker for what others owe you.
+// Money you gave out as a loan. Can optionally be linked to a fund (e.g. Business)
+// so lending deducts from that fund and recovery restores it.
 export interface LendingEntry {
   id: string;
   personName: string;          // Who borrowed from you
@@ -215,6 +219,9 @@ export interface LendingEntry {
   dateLent: string;            // YYYY-MM-DD
   dueDate?: string;            // When they said they'll return it (optional)
   status: 'active' | 'settled' | 'partial' | 'written_off';
+  fundId?: string;             // Optional source fund ID (e.g. Business)
+  fundName?: string;           // Snapshot of source fund name
+  linkedTxId?: string;         // Linked ExpenseTransaction ID that deducted from fund
   notes?: string;
   createdAt: string;
   updatedAt: string;
@@ -225,6 +232,9 @@ export interface LendingRepayment {
   lendingId: string;
   amount: number;
   date: string;                // YYYY-MM-DD
+  fundId?: string;             // Fund where recovered money was returned
+  fundName?: string;
+  linkedTxId?: string;         // Linked IncomeTransaction ID that restored fund
   notes?: string;
   createdAt: string;
 }

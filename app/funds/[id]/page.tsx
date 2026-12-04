@@ -583,9 +583,9 @@ export default function FundDetailPage() {
                       }`}
                     >
                       {isIncome ? (
-                        <ArrowUpRight className="w-4 h-4" />
+                        (tx as any).isLendingRecovery ? <HandCoins className="w-4 h-4" /> : <ArrowUpRight className="w-4 h-4" />
                       ) : isExpense ? (
-                        <ArrowDownRight className="w-4 h-4" />
+                        (tx as any).isExternalLending ? <HandCoins className="w-4 h-4" /> : <ArrowDownRight className="w-4 h-4" />
                       ) : isLoan || isLoanRepayment ? (
                         <HandCoins className="w-4 h-4" />
                       ) : (
@@ -596,7 +596,9 @@ export default function FundDetailPage() {
                     <div className="truncate">
                       <div className="text-sm font-bold text-slate-800 truncate">
                         {isIncome
-                          ? `Income Allocation (${(tx as any).source})`
+                          ? (tx as any).isLendingRecovery
+                            ? (tx as any).description || 'Lending Recovery'
+                            : `Income Allocation (${(tx as any).source})`
                           : isLoan
                           ? isSender
                             ? `Category Loan to ${otherFund?.name || 'Category'}`

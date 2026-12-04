@@ -156,13 +156,19 @@ interface FinanceContextType {
     dateLent: string;
     dueDate?: string;
     notes?: string;
-  }) => { success: boolean; error?: string };
-  updateLending: (id: string, updated: Partial<LendingEntry>) => { success: boolean; error?: string };
+    fundId?: string;
+    forceAllowNegative?: boolean;
+  }) => { success: boolean; error?: string; requiresConfirmation?: boolean; availableBalance?: number };
+  updateLending: (
+    id: string,
+    updated: Partial<LendingEntry> & { forceAllowNegative?: boolean }
+  ) => { success: boolean; error?: string; requiresConfirmation?: boolean; availableBalance?: number };
   deleteLending: (id: string) => { success: boolean };
   recordLendingRepayment: (rep: {
     lendingId: string;
     amount: number;
     date: string;
+    fundId?: string;
     notes?: string;
   }) => { success: boolean; error?: string };
   writtenOffLending: (id: string) => { success: boolean };
@@ -909,7 +915,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     [transactions, funds, categories, settings, persistState]
   );
 
-  // Delete transaction (handles reversing loans and loan repayments gracefully)
+  // Delete transaction (handles reversing loans, loan repayments, and external lendings gracefully)
   const deleteTransaction = useCallback(
     (id: string) => {
       const tx = transactions.find((t) => t.id === id);
@@ -938,13 +944,38 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         });
         nextSettings = { ...settings, categoryLoans: updatedLoans };
         setSettings(nextSettings);
+      } else if (tx && tx.type === 'expense' && (tx as ExpenseTransaction).isExternalLending && (tx as ExpenseTransaction).externalLendingId) {
+        const extId = (tx as ExpenseTransaction).externalLendingId;
+        const newLending = lendingEntries.map((e) =>
+          e.id === extId ? { ...e, fundId: undefined, fundName: undefined, linkedTxId: undefined, updatedAt: new Date().toISOString() } : e
+        );
+        setLendingEntries(newLending);
+        persistTrustState(amanahEntries, amanahReturns, newLending, lendingRepayments);
+      } else if (tx && tx.type === 'income' && (tx as IncomeTransaction).isLendingRecovery && (tx as IncomeTransaction).externalLendingId) {
+        const extId = (tx as IncomeTransaction).externalLendingId;
+        const matchingRep = lendingRepayments.find((r) => r.linkedTxId === id);
+        if (matchingRep) {
+          const newReps = lendingRepayments.filter((r) => r.id !== matchingRep.id);
+          const newLending = lendingEntries.map((e) => {
+            if (e.id === extId) {
+              const recovered = Math.max(0, Math.round((e.amountRecovered - matchingRep.amount) * 100) / 100);
+              const remaining = Math.max(0, Math.round((e.amount - recovered) * 100) / 100);
+              const status: LendingEntry['status'] = remaining <= 0 ? 'settled' : recovered > 0 ? 'partial' : 'active';
+              return { ...e, amountRecovered: recovered, remainingAmount: remaining, status, updatedAt: new Date().toISOString() };
+            }
+            return e;
+          });
+          setLendingRepayments(newReps);
+          setLendingEntries(newLending);
+          persistTrustState(amanahEntries, amanahReturns, newLending, newReps);
+        }
       }
 
       setTransactions(nextTransactions);
       persistState(funds, nextTransactions, categories, nextSettings);
       return { success: true };
     },
-    [transactions, funds, categories, settings, persistState]
+    [transactions, funds, categories, settings, persistState, amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]
   );
 
   // Add Category Loan (Lender Fund -> Borrower Fund)
@@ -1702,12 +1733,59 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     dateLent: string;
     dueDate?: string;
     notes?: string;
-  }): { success: boolean; error?: string } => {
+    fundId?: string;
+    forceAllowNegative?: boolean;
+  }): { success: boolean; error?: string; requiresConfirmation?: boolean; availableBalance?: number } => {
     if (!entry.personName.trim()) return { success: false, error: 'Person name is required.' };
     if (!entry.amount || entry.amount <= 0) return { success: false, error: 'Amount must be positive.' };
+
     const now = new Date().toISOString();
+    const lendingId = `lending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const sourceFund = entry.fundId ? funds.find((f) => f.id === entry.fundId) : undefined;
+    let linkedTxId: string | undefined;
+
+    if (entry.fundId && sourceFund) {
+      const currentBalance = summary.fundCalculations[entry.fundId]?.currentBalance ?? 0;
+      if (currentBalance < entry.amount && !entry.forceAllowNegative) {
+        if (settings.allowNegativeBalance) {
+          return {
+            success: false,
+            requiresConfirmation: true,
+            availableBalance: currentBalance,
+            error: `Warning: Lending ${entry.amount} exceeds ${sourceFund.name}'s current balance (${currentBalance}). Proceed anyway?`,
+          };
+        }
+        return {
+          success: false,
+          availableBalance: currentBalance,
+          error: `Insufficient balance: ${sourceFund.name} only has ${currentBalance} available.`,
+        };
+      }
+
+      linkedTxId = `exp_lend_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const lendTx: ExpenseTransaction = {
+        id: linkedTxId,
+        type: 'expense',
+        amount: entry.amount,
+        title: `Lent to ${entry.personName.trim()}`,
+        date: entry.dateLent || format(new Date(), 'yyyy-MM-dd'),
+        fundId: sourceFund.id,
+        category: 'External Lending',
+        description: entry.description.trim(),
+        notes: entry.notes,
+        isExternalLending: true,
+        externalLendingId: lendingId,
+        createdAt: now,
+        updatedAt: now,
+      };
+
+      const nextTransactions = [lendTx, ...transactions];
+      setTransactions(nextTransactions);
+      persistState(funds, nextTransactions, categories, settings);
+    }
+
     const newEntry: LendingEntry = {
-      id: `lending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      id: lendingId,
       personName: entry.personName.trim(),
       description: entry.description.trim(),
       amount: entry.amount,
@@ -1716,6 +1794,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       dateLent: entry.dateLent,
       dueDate: entry.dueDate,
       status: 'active',
+      fundId: sourceFund?.id,
+      fundName: sourceFund?.name,
+      linkedTxId,
       notes: entry.notes,
       createdAt: now,
       updatedAt: now,
@@ -1724,46 +1805,217 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setLendingEntries(updated);
     persistTrustState(amanahEntries, amanahReturns, updated, lendingRepayments);
     return { success: true };
-  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+  }, [funds, transactions, categories, settings, summary, persistState, amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
 
-  const updateLending = useCallback((id: string, updated: Partial<LendingEntry>): { success: boolean; error?: string } => {
-    const newList = lendingEntries.map((e) => e.id === id ? { ...e, ...updated, updatedAt: new Date().toISOString() } : e);
+  const updateLending = useCallback((
+    id: string,
+    updated: Partial<LendingEntry> & { forceAllowNegative?: boolean }
+  ): { success: boolean; error?: string; requiresConfirmation?: boolean; availableBalance?: number } => {
+    const oldEntry = lendingEntries.find((e) => e.id === id);
+    if (!oldEntry) return { success: false, error: 'Lending entry not found.' };
+
+    const now = new Date().toISOString();
+    const { forceAllowNegative, ...fields } = updated;
+    const newAmount = fields.amount ?? oldEntry.amount;
+    const newPersonName = (fields.personName ?? oldEntry.personName).trim();
+    const newDescription = (fields.description ?? oldEntry.description).trim();
+    const newDateLent = fields.dateLent ?? oldEntry.dateLent;
+    const newNotes = fields.notes !== undefined ? fields.notes : oldEntry.notes;
+
+    const hasFundField = 'fundId' in fields;
+    const targetFundId = hasFundField ? fields.fundId : oldEntry.fundId;
+    const targetFund = targetFundId ? funds.find((f) => f.id === targetFundId) : undefined;
+
+    let nextLinkedTxId = oldEntry.linkedTxId;
+    let nextTransactions = [...transactions];
+    let txChanged = false;
+
+    if (!targetFund) {
+      // Remove any existing linked deduction transaction
+      if (oldEntry.linkedTxId) {
+        nextTransactions = nextTransactions.filter((t) => t.id !== oldEntry.linkedTxId);
+        txChanged = true;
+      }
+      nextLinkedTxId = undefined;
+    } else {
+      const currentBal = summary.fundCalculations[targetFund.id]?.currentBalance ?? 0;
+      const oldTxExists = oldEntry.linkedTxId && transactions.some((t) => t.id === oldEntry.linkedTxId);
+      const effectiveAvailable =
+        oldTxExists && oldEntry.fundId === targetFund.id
+          ? Math.round((currentBal + oldEntry.amount) * 100) / 100
+          : currentBal;
+
+      if (effectiveAvailable < newAmount && !forceAllowNegative) {
+        if (settings.allowNegativeBalance) {
+          return {
+            success: false,
+            requiresConfirmation: true,
+            availableBalance: effectiveAvailable,
+            error: `Warning: Lending ${newAmount} exceeds ${targetFund.name}'s available balance (${effectiveAvailable}). Proceed anyway?`,
+          };
+        }
+        return {
+          success: false,
+          availableBalance: effectiveAvailable,
+          error: `Insufficient balance: ${targetFund.name} only has ${effectiveAvailable} available.`,
+        };
+      }
+
+      if (oldTxExists && oldEntry.linkedTxId) {
+        nextTransactions = nextTransactions.map((t) =>
+          t.id === oldEntry.linkedTxId
+            ? ({
+                ...t,
+                amount: newAmount,
+                fundId: targetFund.id,
+                date: newDateLent,
+                title: `Lent to ${newPersonName}`,
+                description: newDescription,
+                notes: newNotes,
+                updatedAt: now,
+              } as ExpenseTransaction)
+            : t
+        );
+        txChanged = true;
+      } else {
+        nextLinkedTxId = `exp_lend_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        const lendTx: ExpenseTransaction = {
+          id: nextLinkedTxId,
+          type: 'expense',
+          amount: newAmount,
+          title: `Lent to ${newPersonName}`,
+          date: newDateLent,
+          fundId: targetFund.id,
+          category: 'External Lending',
+          description: newDescription,
+          notes: newNotes,
+          isExternalLending: true,
+          externalLendingId: oldEntry.id,
+          createdAt: now,
+          updatedAt: now,
+        };
+        nextTransactions = [lendTx, ...nextTransactions];
+        txChanged = true;
+      }
+    }
+
+    if (txChanged) {
+      setTransactions(nextTransactions);
+      persistState(funds, nextTransactions, categories, settings);
+    }
+
+    const newRemaining = Math.max(0, Math.round((newAmount - oldEntry.amountRecovered) * 100) / 100);
+    const nextStatus: LendingEntry['status'] =
+      oldEntry.status === 'written_off'
+        ? 'written_off'
+        : newRemaining <= 0
+        ? 'settled'
+        : oldEntry.amountRecovered > 0
+        ? 'partial'
+        : 'active';
+
+    const newList = lendingEntries.map((e) =>
+      e.id === id
+        ? {
+            ...e,
+            ...fields,
+            personName: newPersonName,
+            description: newDescription,
+            amount: newAmount,
+            remainingAmount: newRemaining,
+            status: fields.status ?? nextStatus,
+            fundId: targetFund?.id,
+            fundName: targetFund?.name,
+            linkedTxId: nextLinkedTxId,
+            updatedAt: now,
+          }
+        : e
+    );
     setLendingEntries(newList);
     persistTrustState(amanahEntries, amanahReturns, newList, lendingRepayments);
     return { success: true };
-  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+  }, [funds, transactions, categories, settings, summary, persistState, amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
 
   const deleteLending = useCallback((id: string): { success: boolean } => {
+    const target = lendingEntries.find((e) => e.id === id);
+    const repTxIds = new Set(
+      lendingRepayments.filter((r) => r.lendingId === id && r.linkedTxId).map((r) => r.linkedTxId!)
+    );
+    if (target?.linkedTxId) repTxIds.add(target.linkedTxId);
+
+    if (repTxIds.size > 0) {
+      const nextTransactions = transactions.filter((t) => !repTxIds.has(t.id));
+      setTransactions(nextTransactions);
+      persistState(funds, nextTransactions, categories, settings);
+    }
+
     const newEntries = lendingEntries.filter((e) => e.id !== id);
     const newRepayments = lendingRepayments.filter((r) => r.lendingId !== id);
     setLendingEntries(newEntries);
     setLendingRepayments(newRepayments);
     persistTrustState(amanahEntries, amanahReturns, newEntries, newRepayments);
     return { success: true };
-  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+  }, [funds, transactions, categories, settings, persistState, amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
 
   const recordLendingRepayment = useCallback((rep: {
     lendingId: string;
     amount: number;
     date: string;
+    fundId?: string;
     notes?: string;
   }): { success: boolean; error?: string } => {
     const entry = lendingEntries.find((e) => e.id === rep.lendingId);
     if (!entry) return { success: false, error: 'Lending entry not found.' };
     if (rep.amount <= 0) return { success: false, error: 'Repayment amount must be positive.' };
     if (rep.amount > entry.remainingAmount) return { success: false, error: `Cannot recover more than remaining (${entry.remainingAmount}).` };
+
     const now = new Date().toISOString();
+    const targetFund = rep.fundId ? funds.find((f) => f.id === rep.fundId) : undefined;
+    let linkedTxId: string | undefined;
+
+    if (targetFund) {
+      linkedTxId = `inc_lendrec_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const recoveryTx: IncomeTransaction = {
+        id: linkedTxId,
+        type: 'income',
+        amount: rep.amount,
+        source: 'Lending Recovery',
+        date: rep.date || format(new Date(), 'yyyy-MM-dd'),
+        description: `Loan recovered from ${entry.personName}`,
+        notes: rep.notes,
+        allocationMethod: 'manual',
+        allocations: [
+          {
+            fundId: targetFund.id,
+            fundName: targetFund.name,
+            percentage: 100,
+            amount: rep.amount,
+          },
+        ],
+        isLendingRecovery: true,
+        externalLendingId: entry.id,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const nextTransactions = [recoveryTx, ...transactions];
+      setTransactions(nextTransactions);
+      persistState(funds, nextTransactions, categories, settings);
+    }
+
     const newRep: LendingRepayment = {
       id: `lending-rep-${Date.now()}`,
       lendingId: rep.lendingId,
       amount: rep.amount,
       date: rep.date,
+      fundId: targetFund?.id,
+      fundName: targetFund?.name,
+      linkedTxId,
       notes: rep.notes,
       createdAt: now,
     };
     const newRepayments = [...lendingRepayments, newRep];
-    const newAmountRecovered = entry.amountRecovered + rep.amount;
-    const newRemaining = entry.amount - newAmountRecovered;
+    const newAmountRecovered = Math.round((entry.amountRecovered + rep.amount) * 100) / 100;
+    const newRemaining = Math.max(0, Math.round((entry.amount - newAmountRecovered) * 100) / 100);
     const newStatus: LendingEntry['status'] = newRemaining <= 0 ? 'settled' : 'partial';
     const newEntries = lendingEntries.map((e) =>
       e.id === rep.lendingId
@@ -1774,7 +2026,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     setLendingEntries(newEntries);
     persistTrustState(amanahEntries, amanahReturns, newEntries, newRepayments);
     return { success: true };
-  }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
+  }, [funds, transactions, categories, settings, persistState, amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
 
   const writtenOffLending = useCallback((id: string): { success: boolean } => {
     const newList = lendingEntries.map((e) =>

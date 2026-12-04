@@ -636,9 +636,9 @@ export default function DashboardPage() {
                                   }`}
                                 >
                                   {isIncome ? (
-                                    <IconRenderer name="Wallet" className="w-4 h-4" />
+                                    incTx?.isLendingRecovery ? <HandCoins className="w-4 h-4" /> : <IconRenderer name="Wallet" className="w-4 h-4" />
                                   ) : isExpense ? (
-                                    <IconRenderer name={cat?.icon || 'Utensils'} className="w-4 h-4" />
+                                    expTx?.isExternalLending ? <HandCoins className="w-4 h-4" /> : <IconRenderer name={cat?.icon || 'Utensils'} className="w-4 h-4" />
                                   ) : trfTx?.isLoan || trfTx?.isLoanRepayment ? (
                                     <HandCoins className="w-4 h-4" />
                                   ) : (
@@ -659,7 +659,7 @@ export default function DashboardPage() {
                                   <div className="text-[11px] text-slate-400 font-medium flex items-center gap-1.5 mt-0.5">
                                     {isExpense && (
                                       <span className="font-semibold text-slate-600">
-                                        Fund: {fund?.name || 'Unassigned'}
+                                        {expTx?.isExternalLending ? `Lent from: ${fund?.name || 'Unassigned'}` : `Fund: ${fund?.name || 'Unassigned'}`}
                                       </span>
                                     )}
                                     {isTransfer && (
@@ -681,7 +681,9 @@ export default function DashboardPage() {
                                     )}
                                     {isIncome && (
                                       <span className="font-semibold text-emerald-600">
-                                        Allocated across {incTx?.allocations?.length || 0} funds
+                                        {incTx?.isLendingRecovery
+                                          ? `Recovered into ${incTx?.allocations?.[0]?.fundName || 'Fund'}`
+                                          : `Allocated across ${incTx?.allocations?.length || 0} funds`}
                                       </span>
                                     )}
                                   </div>

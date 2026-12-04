@@ -255,7 +255,8 @@ export function calculateFinancialSummary(
 
     if (tx.type === 'income') {
       const inc = tx as IncomeTransaction;
-      if (inPeriod) {
+      const isLendingRecovery = Boolean(inc.isLendingRecovery);
+      if (inPeriod && !isLendingRecovery) {
         periodIncome += inc.amount;
       }
 
@@ -265,7 +266,7 @@ export function calculateFinancialSummary(
             calculations[alloc.fundId].lifetimeAllocated += alloc.amount;
             calculations[alloc.fundId].currentBalance += alloc.amount;
 
-            if (inPeriod) {
+            if (inPeriod && !isLendingRecovery) {
               calculations[alloc.fundId].periodAllocated += alloc.amount;
               periodAllocated += alloc.amount;
             }
@@ -274,11 +275,12 @@ export function calculateFinancialSummary(
       }
     } else if (tx.type === 'expense') {
       const exp = tx as ExpenseTransaction;
+      const isExternalLending = Boolean(exp.isExternalLending);
       if (calculations[exp.fundId]) {
         calculations[exp.fundId].lifetimeSpent += exp.amount;
         calculations[exp.fundId].currentBalance -= exp.amount;
 
-        if (inPeriod) {
+        if (inPeriod && !isExternalLending) {
           calculations[exp.fundId].periodSpent += exp.amount;
           calculations[exp.fundId].budgetSpent += exp.amount;
           periodExpenses += exp.amount;

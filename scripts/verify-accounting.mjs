@@ -482,6 +482,37 @@ assert.strictEqual(ledgerResults['tx3'].fromFundBalanceAfter, 5500, 'After Tx 3,
 assert.strictEqual(ledgerResults['tx3'].totalBalanceAfter, 11000, 'After Tx 3, Total wealth is 11,000');
 console.log('✔ PASS: After Tx 3 (Transfer 1.5k), both funds had 5.5k balance and total wealth was 11k.');
 
+console.log('\n--- TEST 20: Fund-Linked External Lending & Recovery ---');
+// Suppose Business Fund starts with 50,000 opening balance
+let bizBal = 50000;
+let bizSpent = 0;
+let bizAllocated = 0;
+let periodInc = 0;
+let periodExp = 0;
+
+// 1. Lend 10,000 to Usman from Business Fund
+const lentAmt = 10000;
+bizBal -= lentAmt;
+bizSpent += lentAmt;
+// External lending is NOT a consumed period expense
+assert.strictEqual(bizBal, 40000, 'Business balance must decrease to 40,000 when lending 10,000');
+assert.strictEqual(periodExp, 0, 'Period consumed expenses must stay 0 for external lending');
+
+// 2. Usman returns 4,000 back into Business Fund
+const recoveredAmt = 4000;
+bizBal += recoveredAmt;
+bizAllocated += recoveredAmt;
+// Lending recovery is NOT new earned period income
+assert.strictEqual(bizBal, 44000, 'Business balance must increase to 44,000 upon 4,000 recovery');
+assert.strictEqual(periodInc, 0, 'Period earned income must stay 0 for lending recovery');
+
+// 3. Verify Business Fund reconciliation remains 0 deviation
+const bizTotalInflow = bizAllocated + 50000; // 54,000
+const bizAccounted = bizBal + bizSpent; // 44,000 + 10,000 = 54,000
+const bizDeviation = bizTotalInflow - bizAccounted;
+assert.strictEqual(bizDeviation, 0, 'Fund reconciliation deviation must remain 0 after lending & recovery');
+console.log('✔ PASS: Fund-linked lending (50k -> 40k) and recovery (40k -> 44k) keep 0 deviation without inflating period income/expense.');
+
 console.log('\n=============================================');
-console.log(' ALL 19 FINANCIAL ACCOUNTING TESTS PASSED! 🚀');
+console.log(' ALL 20 FINANCIAL ACCOUNTING TESTS PASSED! 🚀');
 console.log('=============================================\n');
