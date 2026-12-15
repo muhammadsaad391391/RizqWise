@@ -233,6 +233,7 @@ export function calculateFinancialSummary(
       activeLoansBorrowed: 0,
       activeLoansLent: 0,
       lentOutstanding: 0,
+      lentToFunds: 0,
       totalBalanceWithLent: (fund.openingBalance || 0) + (fund.manualBalanceAdjustment || 0),
       monthlyBudget: fund.monthlyBudget,
       budgetSpent: 0,
@@ -350,9 +351,13 @@ export function calculateFinancialSummary(
     const lentOut = (lendings || [])
       .filter((l) => l.fundId === fund.id && (l.status === 'active' || l.status === 'partial'))
       .reduce((sum, l) => sum + Math.max(0, l.remainingAmount ?? (l.amount - (l.amountRecovered || 0))), 0);
-    calc.lentOutstanding = Math.round(lentOut * 100) / 100;
+    // Plus money lent to other funds (inter-category loans) that is still owed back.
+    calc.lentToFunds = calc.activeLoansLent;
+    calc.lentOutstanding = Math.round((lentOut + calc.activeLoansLent) * 100) / 100;
     calc.totalBalanceWithLent = Math.round((calc.currentBalance + calc.lentOutstanding) * 100) / 100;
-    totalLentOutstanding += calc.lentOutstanding;
+    // App-wide: inter-fund loans never leave the app (borrower fund already holds the money),
+    // so only money lent to people is added on top of the overall balance.
+    totalLentOutstanding += Math.round(lentOut * 100) / 100;
 
     // Total Distributed & Reconciliation Tracking
     calc.totalDistributed = calc.lifetimeAllocated;

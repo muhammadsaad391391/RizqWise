@@ -330,6 +330,11 @@ export default function FundDetailPage() {
                 Lent out, owed back to you:{' '}
                 <span className="font-extrabold">{formatCurrency(calc.lentOutstanding, settings)}</span>
               </div>
+              {(calc.lentToFunds ?? 0) > 0 && (
+                <div className="text-[10px] font-medium text-amber-950/60">
+                  incl. {formatCurrency(calc.lentToFunds, settings)} lent to other funds
+                </div>
+              )}
             </div>
           )}
         </div>

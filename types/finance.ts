@@ -153,7 +153,8 @@ export interface FundCalculations {
   // Money lent out to people from this fund (still owed back to you, not spent).
   // currentBalance is the ACTIVE balance (lent money already deducted);
   // totalBalanceWithLent = currentBalance + lentOutstanding.
-  lentOutstanding: number;
+  lentOutstanding: number; // lent to people + lent to other funds (inter-category loans)
+  lentToFunds: number; // portion of lentOutstanding lent to other funds
   totalBalanceWithLent: number;
   monthlyBudget: number | null;
   budgetSpent: number;

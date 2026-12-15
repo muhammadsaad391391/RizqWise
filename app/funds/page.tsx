@@ -352,6 +352,11 @@ export default function FundsPage() {
                       <div className="text-amber-700">
                         Lent out (not spent): {formatCurrency(calc.lentOutstanding, settings)}
                       </div>
+                      {(calc.lentToFunds ?? 0) > 0 && (
+                        <div className="text-[10px] text-slate-400">
+                          incl. {formatCurrency(calc.lentToFunds, settings)} lent to other funds
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
