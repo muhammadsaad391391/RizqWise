@@ -1674,7 +1674,15 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   }, [amanahEntries, amanahReturns, lendingEntries, lendingRepayments, persistTrustState]);
 
   const updateAmanah = useCallback((id: string, updated: Partial<AmanahEntry>): { success: boolean; error?: string } => {
-    const newList = amanahEntries.map((e) => e.id === id ? { ...e, ...updated, updatedAt: new Date().toISOString() } : e);
+    const newList = amanahEntries.map((e) => {
+      if (e.id !== id) return e;
+      const merged = { ...e, ...updated, updatedAt: new Date().toISOString() };
+      // Keep remaining amount and status in sync when the total amount changes
+      const remaining = Math.max(0, Math.round((merged.amount - merged.amountReturned) * 100) / 100);
+      const status: AmanahEntry['status'] =
+        remaining <= 0 ? 'returned' : merged.amountReturned > 0 ? 'partial' : 'holding';
+      return { ...merged, remainingAmount: remaining, status };
+    });
     setAmanahEntries(newList);
     persistTrustState(newList, amanahReturns, lendingEntries, lendingRepayments);
     return { success: true };

@@ -454,6 +454,122 @@ function LendingRepayModal({ entry, onClose }: { entry: LendingEntry; onClose: (
   );
 }
 
+// ─── Quick Add / Subtract Modal (Amanah & Lending) ───────────────────────────
+// Add (+): more money received as amanah / more money lent out.
+// Subtract (−): money returned to the owner / money recovered from the borrower.
+function AdjustModal({
+  kind,
+  entry,
+  onClose,
+}: {
+  kind: 'amanah' | 'lending';
+  entry: AmanahEntry | LendingEntry;
+  onClose: () => void;
+}) {
+  const { settings, updateAmanah, recordAmanahReturn, updateLending, recordLendingRepayment } = useFinance();
+  const [mode, setMode] = useState<'add' | 'subtract'>('add');
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
+  const [notes, setNotes] = useState('');
+  const [error, setError] = useState('');
+  const [needsConfirm, setNeedsConfirm] = useState(false);
+
+  const isAmanah = kind === 'amanah';
+  const remaining = entry.remainingAmount;
+  const accent = isAmanah ? 'bg-teal-600' : 'bg-orange-600';
+  const name = entry.personName;
+
+  const submit = (force = false) => {
+    const amt = parseFloat(amount);
+    if (isNaN(amt) || amt <= 0) return setError('Enter a valid amount.');
+    setError('');
+
+    if (mode === 'subtract') {
+      if (amt > remaining) return setError(`Cannot subtract more than the remaining ${formatCurrency(remaining, settings)}.`);
+      const res = isAmanah
+        ? recordAmanahReturn({ amanahId: entry.id, amount: amt, date, notes })
+        : recordLendingRepayment({ lendingId: entry.id, amount: amt, date, fundId: (entry as LendingEntry).fundId, notes });
+      if (!res.success) return setError(res.error || 'Failed.');
+      return onClose();
+    }
+
+    const newTotal = Math.round((entry.amount + amt) * 100) / 100;
+    if (isAmanah) {
+      const res = updateAmanah(entry.id, { amount: newTotal });
+      if (!res.success) return setError(res.error || 'Failed.');
+      return onClose();
+    }
+    const res = updateLending(entry.id, { amount: newTotal, forceAllowNegative: force });
+    if (res.requiresConfirmation) {
+      setNeedsConfirm(true);
+      return setError(res.error || 'This exceeds the fund balance. Proceed anyway?');
+    }
+    if (!res.success) return setError(res.error || 'Failed.');
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+      <div className="bg-white w-full max-w-sm max-h-[90vh] overflow-y-auto rounded-2xl shadow-2xl border border-slate-200">
+        <div className={`${accent} px-5 py-4 flex items-center justify-between`}>
+          <h3 className="font-bold text-white">Add / Subtract — {name}</h3>
+          <button onClick={onClose} className="text-white/80 hover:text-white"><X className="w-5 h-5" /></button>
+        </div>
+        <div className="p-5 space-y-3 text-sm">
+          <p className="text-xs text-slate-500">
+            Total: <strong>{formatCurrency(entry.amount, settings)}</strong> · Remaining:{' '}
+            <strong className={isAmanah ? 'text-teal-700' : 'text-orange-700'}>{formatCurrency(remaining, settings)}</strong>
+          </p>
+          <div className="grid grid-cols-2 gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+            <button
+              type="button"
+              onClick={() => { setMode('add'); setError(''); setNeedsConfirm(false); }}
+              className={`py-2 rounded-lg transition-colors ${mode === 'add' ? 'bg-white shadow text-slate-900' : 'text-slate-500'}`}
+            >
+              + Add
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('subtract'); setError(''); setNeedsConfirm(false); }}
+              className={`py-2 rounded-lg transition-colors ${mode === 'subtract' ? 'bg-white shadow text-slate-900' : 'text-slate-500'}`}
+            >
+              − Subtract
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-400">
+            {mode === 'add'
+              ? isAmanah
+                ? 'They gave you more to hold. The total amanah increases.'
+                : `You lent ${name} more.${(entry as LendingEntry).fundName ? ` It is deducted from ${(entry as LendingEntry).fundName}.` : ''}`
+              : isAmanah
+              ? 'You returned some of it. The remaining amount decreases.'
+              : `${name} paid some back.${(entry as LendingEntry).fundName ? ` It is returned to ${(entry as LendingEntry).fundName}.` : ''}`}
+          </p>
+          {error && <p className="text-xs text-red-600 font-semibold bg-red-50 p-2 rounded-lg">{error}</p>}
+          <div>
+            <label className={lbl}>Amount ({settings.currencySymbol})</label>
+            <input type="number" inputMode="decimal" className={inp} value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </div>
+          <div>
+            <label className={lbl}>Date</label>
+            <input type="date" className={inp} value={date} onChange={(e) => setDate(e.target.value)} />
+          </div>
+          <div>
+            <label className={lbl}>Notes</label>
+            <input className={inp} value={notes} onChange={(e) => setNotes(e.target.value)} />
+          </div>
+          <div className="flex gap-3 pt-1">
+            <button onClick={onClose} className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-bold text-slate-600">Cancel</button>
+            <button onClick={() => submit(needsConfirm)} className={`flex-1 py-2.5 rounded-xl ${accent} text-white text-sm font-bold`}>
+              {needsConfirm ? 'Proceed Anyway' : mode === 'add' ? 'Add' : 'Subtract'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // ─── Status Badge ─────────────────────────────────────────────────────────────
 function AmanahBadge({ status }: { status: AmanahEntry['status'] }) {
   const map = {
@@ -506,6 +622,7 @@ export default function TrustLedgerPage() {
   const [preselectedFundId, setPreselectedFundId] = useState<string | undefined>();
   const [returningAmanah, setReturningAmanah] = useState<AmanahEntry | undefined>();
   const [repayingLending, setRepayingLending] = useState<LendingEntry | undefined>();
+  const [adjusting, setAdjusting] = useState<{ kind: 'amanah' | 'lending'; entry: AmanahEntry | LendingEntry } | undefined>();
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
 
@@ -726,6 +843,13 @@ export default function TrustLedgerPage() {
                         </button>
                       )}
                       <button
+                        onClick={() => setAdjusting({ kind: 'amanah', entry })}
+                        className="px-3 py-1.5 text-xs font-bold rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 flex items-center gap-1"
+                      >
+                        <span className="font-black">+/−</span>
+                        Add / Subtract
+                      </button>
+                      <button
                         onClick={() => { setEditingAmanah(entry); setShowAmanahModal(true); }}
                         className="px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1"
                       >
@@ -922,6 +1046,15 @@ export default function TrustLedgerPage() {
                           Record Recovery
                         </button>
                       )}
+                      {entry.status !== 'written_off' && (
+                        <button
+                          onClick={() => setAdjusting({ kind: 'lending', entry })}
+                          className="px-3 py-1.5 text-xs font-bold rounded-lg bg-orange-50 hover:bg-orange-100 text-orange-800 border border-orange-200 flex items-center gap-1"
+                        >
+                          <span className="font-black">+/−</span>
+                          Add / Subtract
+                        </button>
+                      )}
                       <button
                         onClick={() => { setEditingLending(entry); setPreselectedFundId(undefined); setShowLendingModal(true); }}
                         className="px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1"
@@ -1004,6 +1137,9 @@ export default function TrustLedgerPage() {
       )}
       {returningAmanah && (
         <AmanahReturnModal entry={returningAmanah} onClose={() => setReturningAmanah(undefined)} />
+      )}
+      {adjusting && (
+        <AdjustModal kind={adjusting.kind} entry={adjusting.entry} onClose={() => setAdjusting(undefined)} />
       )}
       {repayingLending && (
         <LendingRepayModal entry={repayingLending} onClose={() => setRepayingLending(undefined)} />
