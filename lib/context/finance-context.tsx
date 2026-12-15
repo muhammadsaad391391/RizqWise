@@ -1,6 +1,6 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState, useMemo, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useMemo, useCallback, useRef } from 'react';
 import {
   Fund,
   Transaction,
@@ -26,7 +26,7 @@ import {
   validateAllocationRules,
   calculateTransactionRunningBalances,
 } from '@/lib/finance-engine';
-import { pushToSupabase, pullFromSupabase, getSupabaseClient } from '@/lib/supabase';
+import { pushToSupabase, pullFromSupabase, getSupabaseClient, TrustPayload } from '@/lib/supabase';
 import { startOfMonth, endOfMonth, format } from 'date-fns';
 
 interface FinanceContextType {
@@ -178,6 +178,33 @@ const FinanceContext = createContext<FinanceContextType | undefined>(undefined);
 
 const LOCAL_STORAGE_KEY = 'rizqwise_state_v1';
 const LEGACY_STORAGE_KEY = 'rizqflow_state_v1';
+const TRUST_SYNCED_FLAG = 'rizqwise_trust_cloud_synced';
+
+const EMPTY_TRUST: TrustPayload = {
+  amanahEntries: [],
+  amanahReturns: [],
+  lendingEntries: [],
+  lendingRepayments: [],
+};
+
+// Union two lists by id, keeping the most recently updated copy of each item
+function unionById<T extends { id: string; updatedAt?: string; createdAt?: string }>(a: T[] = [], b: T[] = []): T[] {
+  const map = new Map<string, T>();
+  for (const item of [...a, ...b]) {
+    const prev = map.get(item.id);
+    const t = (x: T) => x.updatedAt || x.createdAt || '';
+    if (!prev || t(item) > t(prev)) map.set(item.id, item);
+  }
+  return Array.from(map.values());
+}
+
+function readLocalTrust(): TrustPayload {
+  try {
+    const raw = typeof window !== 'undefined' ? localStorage.getItem('rizqwise_trust_v1') : null;
+    if (raw) return { ...EMPTY_TRUST, ...JSON.parse(raw) };
+  } catch (_) {}
+  return { ...EMPTY_TRUST };
+}
 
 export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [funds, setFunds] = useState<Fund[]>(DEFAULT_FUNDS);
@@ -194,6 +221,81 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   const [lendingRepayments, setLendingRepayments] = useState<LendingRepayment[]>([]);
 
   const TRUST_STORAGE_KEY = 'rizqwise_trust_v1';
+
+  // ─── Cloud push (one place, always sends the latest of EVERYTHING incl. Amanah & Lending) ───
+  const trustRef = useRef<TrustPayload>({ ...EMPTY_TRUST });
+  const coreRef = useRef<{ funds: Fund[]; transactions: Transaction[]; categories: Category[]; settings: AppSettings } | null>(null);
+  const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pushChainRef = useRef<Promise<unknown>>(Promise.resolve());
+  const cloudLoadedRef = useRef(false);
+  const pushWantedBeforeLoadRef = useRef(false);
+  const clientIdRef = useRef<string>(Math.random().toString(36).slice(2) + Date.now().toString(36));
+
+  const scheduleCloudPush = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    if (!cloudLoadedRef.current) {
+      pushWantedBeforeLoadRef.current = true; // flushed as soon as the first cloud load finishes
+      return;
+    }
+    if (pushTimerRef.current) clearTimeout(pushTimerRef.current);
+    pushTimerRef.current = setTimeout(() => {
+      pushChainRef.current = pushChainRef.current
+        .then(async () => {
+          const core = coreRef.current;
+          if (!core) return;
+          const url =
+            core.settings.supabaseUrl ||
+            localStorage.getItem('rizqwise_supabase_url') ||
+            localStorage.getItem('rizqflow_supabase_url') ||
+            process.env.NEXT_PUBLIC_SUPABASE_URL;
+          const key =
+            core.settings.supabaseAnonKey ||
+            localStorage.getItem('rizqwise_supabase_key') ||
+            localStorage.getItem('rizqflow_supabase_key') ||
+            process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+          if (!url || !key) return;
+          await pushToSupabase({ ...core, trust: trustRef.current, _by: clientIdRef.current }, url, key);
+        })
+        .catch((e) => console.warn('Cloud push failed:', e));
+    }, 300);
+  }, []);
+
+  // Put Amanah/Lending data that came from the cloud into state + local cache.
+  // First time on this device: merge cloud + local so nothing already here is lost.
+  // After that the cloud is the source of truth (so deletions sync too).
+  // Returns true when the merged result should be pushed back up.
+  const syncTrustFromCloud = useCallback((cloudTrust?: TrustPayload): boolean => {
+    const local = readLocalTrust();
+    const firstTime = typeof window !== 'undefined' && localStorage.getItem(TRUST_SYNCED_FLAG) !== '1';
+    let next: TrustPayload;
+    let needsPush = false;
+    if (!cloudTrust) {
+      next = local; // cloud has none yet: keep what we have and upload it
+      needsPush = Boolean(
+        local.amanahEntries.length || local.lendingEntries.length || local.amanahReturns.length || local.lendingRepayments.length
+      );
+    } else if (firstTime) {
+      next = {
+        amanahEntries: unionById(local.amanahEntries, cloudTrust.amanahEntries),
+        amanahReturns: unionById(local.amanahReturns, cloudTrust.amanahReturns),
+        lendingEntries: unionById(local.lendingEntries, cloudTrust.lendingEntries),
+        lendingRepayments: unionById(local.lendingRepayments, cloudTrust.lendingRepayments),
+      };
+      needsPush = true;
+    } else {
+      next = { ...EMPTY_TRUST, ...cloudTrust };
+    }
+    trustRef.current = next;
+    setAmanahEntries(next.amanahEntries);
+    setAmanahReturns(next.amanahReturns);
+    setLendingEntries(next.lendingEntries);
+    setLendingRepayments(next.lendingRepayments);
+    try {
+      localStorage.setItem(TRUST_STORAGE_KEY, JSON.stringify(next));
+      if (cloudTrust || firstTime) localStorage.setItem(TRUST_SYNCED_FLAG, '1');
+    } catch (_) {}
+    return needsPush;
+  }, []);
 
   const persistTrustState = useCallback((
     newAE: AmanahEntry[],
@@ -213,7 +315,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
     } catch (e) {
       console.error('Failed to save trust/lending state:', e);
     }
-  }, []);
+    trustRef.current = {
+      amanahEntries: newAE,
+      amanahReturns: newAR,
+      lendingEntries: newLE,
+      lendingRepayments: newLR,
+    };
+    scheduleCloudPush();
+  }, [scheduleCloudPush]);
 
   // Save changes to API and localStorage
   const persistState = useCallback(
@@ -223,6 +332,14 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
       newCategories: Category[],
       newSettings: AppSettings
     ) => {
+      // 0. Remember the very latest data for the cloud push (set synchronously, before any await)
+      coreRef.current = {
+        funds: newFunds,
+        transactions: newTransactions,
+        categories: newCategories,
+        settings: newSettings,
+      };
+
       // 1. Sync to localStorage immediately for instant local caching
       try {
         if (typeof window !== 'undefined') {
@@ -255,39 +372,16 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         console.error('Failed to sync data to server API:', err);
       }
 
-      // 3. Sync to Supabase cloud if enabled
-      try {
-        const url =
-          newSettings.supabaseUrl ||
-          (typeof window !== 'undefined'
-            ? localStorage.getItem('rizqwise_supabase_url') || localStorage.getItem('rizqflow_supabase_url')
-            : undefined) ||
-          process.env.NEXT_PUBLIC_SUPABASE_URL;
-        const key =
-          newSettings.supabaseAnonKey ||
-          (typeof window !== 'undefined'
-            ? localStorage.getItem('rizqwise_supabase_key') || localStorage.getItem('rizqflow_supabase_key')
-            : undefined) ||
-          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-        if (url && key) {
-          await pushToSupabase(
-            {
-              funds: newFunds,
-              transactions: newTransactions,
-              categories: newCategories,
-              settings: newSettings,
-            },
-            url,
-            key
-          );
-        }
-      } catch (err) {
-        console.error('Failed to sync data to Supabase cloud:', err);
-      }
+      // 3. Sync to Supabase cloud (core data + Amanah & Lending, always the latest of both)
+      scheduleCloudPush();
     },
-    []
+    [scheduleCloudPush]
   );
+
+  // Keep the cloud-push snapshot in step with state (covers changes that arrive from the cloud)
+  useEffect(() => {
+    coreRef.current = { funds, transactions, categories, settings };
+  }, [funds, transactions, categories, settings]);
 
   // Initial load: 1. Immediately hydrate from localStorage (preserves user edits & categories on refresh)
   //               2. Sync with Supabase Cloud Database (if configured)
@@ -295,6 +389,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     async function loadData() {
       let hasLocalData = false;
+      let trustHandled = false;
 
       // 1. Immediately load local browser cache (fastest, prevents refresh reverts)
       if (typeof window !== 'undefined') {
@@ -362,6 +457,15 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
               lastSyncedAt: new Date().toISOString(),
             };
             setSettings(mergedSettings);
+            coreRef.current = {
+              funds: cloudRes.data.funds && cloudRes.data.funds.length > 0 ? cloudRes.data.funds : DEFAULT_FUNDS,
+              transactions: cloudRes.data.transactions || [],
+              categories: cloudRes.data.categories && cloudRes.data.categories.length > 0 ? cloudRes.data.categories : DEFAULT_CATEGORIES,
+              settings: mergedSettings,
+            };
+            // Amanah & Lending now come from the cloud too
+            if (syncTrustFromCloud(cloudRes.data.trust)) pushWantedBeforeLoadRef.current = true;
+            trustHandled = true;
 
             // Update local storage with cloud data
             if (typeof window !== 'undefined') {
@@ -380,6 +484,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
             const currentCache = typeof window !== 'undefined' ? localStorage.getItem(LOCAL_STORAGE_KEY) : null;
             const parsed = currentCache ? JSON.parse(currentCache) : null;
             const initialPayload = {
+              trust: readLocalTrust(),
+              _by: clientIdRef.current,
               funds: parsed?.funds || DEFAULT_FUNDS,
               transactions: parsed?.transactions || [],
               categories: parsed?.categories || DEFAULT_CATEGORIES,
@@ -392,6 +498,7 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
               },
             };
             await pushToSupabase(initialPayload, sbUrl, sbKey);
+            try { localStorage.setItem(TRUST_SYNCED_FLAG, '1'); } catch (_) {}
             setSettings(initialPayload.settings);
             hasLocalData = true;
           }
@@ -420,22 +527,23 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      // Amanah & Lending: use this device's cache unless the cloud already supplied them above
+      if (!trustHandled) {
+        const lt = readLocalTrust();
+        trustRef.current = lt;
+        setAmanahEntries(lt.amanahEntries);
+        setAmanahReturns(lt.amanahReturns);
+        setLendingEntries(lt.lendingEntries);
+        setLendingRepayments(lt.lendingRepayments);
+      }
+
       setIsLoading(false);
 
-      // Load trust/lending data from separate localStorage key
-      try {
-        if (typeof window !== 'undefined') {
-          const trustCached = localStorage.getItem('rizqwise_trust_v1');
-          if (trustCached) {
-            const tp = JSON.parse(trustCached);
-            if (tp.amanahEntries) setAmanahEntries(tp.amanahEntries);
-            if (tp.amanahReturns) setAmanahReturns(tp.amanahReturns);
-            if (tp.lendingEntries) setLendingEntries(tp.lendingEntries);
-            if (tp.lendingRepayments) setLendingRepayments(tp.lendingRepayments);
-          }
-        }
-      } catch (e) {
-        console.error('Failed to load trust/lending data:', e);
+      // From now on changes may be pushed; send anything that was waiting (e.g. merged Amanah/Lending)
+      cloudLoadedRef.current = true;
+      if (pushWantedBeforeLoadRef.current) {
+        pushWantedBeforeLoadRef.current = false;
+        scheduleCloudPush();
       }
     }
 
@@ -460,6 +568,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
             if (cloudRes.data.transactions) setTransactions(cloudRes.data.transactions);
             if (cloudRes.data.categories) setCategories(cloudRes.data.categories);
             if (cloudRes.data.settings) setSettings(cloudRes.data.settings);
+            if (cloudRes.data.trust) {
+              if (syncTrustFromCloud(cloudRes.data.trust)) scheduleCloudPush();
+            }
             if (typeof window !== 'undefined') {
               const serialized = JSON.stringify({
                 funds: cloudRes.data.funds,
@@ -498,6 +609,9 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
             (payload: any) => {
               if (payload.new && payload.new.data) {
                 const remote = payload.new.data;
+                // Ignore the echo of this device's own save (prevents flicker / reverting newer edits)
+                if (remote._by && remote._by === clientIdRef.current) return;
+                if (remote.trust) syncTrustFromCloud(remote.trust);
                 if (remote.funds) setFunds(remote.funds);
                 if (remote.transactions) setTransactions(remote.transactions);
                 if (remote.categories) setCategories(remote.categories);

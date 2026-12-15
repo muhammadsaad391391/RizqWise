@@ -1,5 +1,14 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { Fund, Transaction, Category, AppSettings } from '@/types/finance';
+import {
+  Fund,
+  Transaction,
+  Category,
+  AppSettings,
+  AmanahEntry,
+  AmanahReturn,
+  LendingEntry,
+  LendingRepayment,
+} from '@/types/finance';
 
 let supabaseInstance: SupabaseClient | null = null;
 let currentUrl: string | null = null;
@@ -66,11 +75,21 @@ export async function testSupabaseConnection(
   }
 }
 
+// Amanah (trust funds) & Lending (money lent to people) — synced along with everything else
+export interface TrustPayload {
+  amanahEntries: AmanahEntry[];
+  amanahReturns: AmanahReturn[];
+  lendingEntries: LendingEntry[];
+  lendingRepayments: LendingRepayment[];
+}
+
 export interface CloudSyncPayload {
   funds: Fund[];
   transactions: Transaction[];
   categories: Category[];
   settings: AppSettings;
+  trust?: TrustPayload;
+  _by?: string; // id of the device that wrote this, so a device can ignore its own realtime echo
 }
 
 /**
@@ -93,6 +112,8 @@ export async function pushToSupabase(
       transactions: data.transactions,
       categories: data.categories,
       settings: data.settings,
+      trust: data.trust,
+      _by: data._by,
     },
     updated_at: new Date().toISOString(),
   };
