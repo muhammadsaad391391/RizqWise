@@ -541,8 +541,8 @@ export function FinanceProvider({ children }: { children: React.ReactNode }) {
 
   // Financial summary based on funds, all transactions, current selected period, and active loans
   const summary = useMemo(() => {
-    return calculateFinancialSummary(funds, transactions, periodStart, periodEnd, settings.categoryLoans || []);
-  }, [funds, transactions, periodStart, periodEnd, settings.categoryLoans]);
+    return calculateFinancialSummary(funds, transactions, periodStart, periodEnd, settings.categoryLoans || [], lendingEntries);
+  }, [funds, transactions, periodStart, periodEnd, settings.categoryLoans, lendingEntries]);
 
   // Running post-transaction balances for ledger passbook view
   const runningBalances = useMemo(() => {

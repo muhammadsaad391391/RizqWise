@@ -320,6 +320,18 @@ export default function FundDetailPage() {
           <div className="text-[11px] text-amber-950/90 font-medium mt-1">
             {isNegative ? 'Overdrawn balance' : 'Ready to spend or invest'}
           </div>
+          {(calc.lentOutstanding ?? 0) > 0 && (
+            <div className="mt-2 pt-2 border-t border-amber-950/10 text-[11px] font-semibold text-amber-950/80 space-y-0.5">
+              <div>
+                Total balance (incl. lent):{' '}
+                <span className="font-extrabold">{formatCurrency(calc.totalBalanceWithLent ?? calc.currentBalance, settings)}</span>
+              </div>
+              <div>
+                Lent out, owed back to you:{' '}
+                <span className="font-extrabold">{formatCurrency(calc.lentOutstanding, settings)}</span>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Total Inflows */}

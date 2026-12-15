@@ -132,6 +132,11 @@ export function AppLayout({ children }: AppLayoutProps) {
             <div className="text-lg font-extrabold text-slate-900 mt-0.5">
               {formatCurrency(summary.totalBalance, settings)}
             </div>
+            {(summary.totalLentOutstanding ?? 0) > 0 && (
+              <div className="text-[11px] text-slate-500 font-semibold mt-1">
+                Total incl. lent: {formatCurrency(summary.totalBalanceWithLent, settings)}
+              </div>
+            )}
             <div className="text-[11px] text-emerald-600 font-semibold mt-1 flex items-center gap-1">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
               All Funds Active

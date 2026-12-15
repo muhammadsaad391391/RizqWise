@@ -145,6 +145,18 @@ export default function DashboardPage() {
             <div className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight mt-1">
               {formatCurrency(summary.totalBalance, settings)}
             </div>
+            {(summary.totalLentOutstanding ?? 0) > 0 && (
+              <div className="mt-1.5 text-xs font-semibold text-slate-500 space-y-0.5">
+                <div>
+                  Lent out (owed to you):{' '}
+                  <span className="text-amber-700">{formatCurrency(summary.totalLentOutstanding, settings)}</span>
+                </div>
+                <div>
+                  Total incl. lent:{' '}
+                  <span className="text-slate-800">{formatCurrency(summary.totalBalanceWithLent, settings)}</span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Clean Quick Action Buttons */}
@@ -522,6 +534,12 @@ export default function DashboardPage() {
                   >
                     {formatCurrency(calc.currentBalance, settings)}
                   </div>
+                  {(calc.lentOutstanding ?? 0) > 0 && (
+                    <div className="mt-1 text-[10px] font-semibold text-slate-500 leading-tight">
+                      <div>Total: {formatCurrency(calc.totalBalanceWithLent ?? calc.currentBalance, settings)}</div>
+                      <div className="text-amber-700">Lent out: {formatCurrency(calc.lentOutstanding, settings)}</div>
+                    </div>
+                  )}
                 </div>
               </Link>
             );

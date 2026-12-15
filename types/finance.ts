@@ -150,6 +150,11 @@ export interface FundCalculations {
   totalInflows: number;
   activeLoansBorrowed: number;
   activeLoansLent: number;
+  // Money lent out to people from this fund (still owed back to you, not spent).
+  // currentBalance is the ACTIVE balance (lent money already deducted);
+  // totalBalanceWithLent = currentBalance + lentOutstanding.
+  lentOutstanding: number;
+  totalBalanceWithLent: number;
   monthlyBudget: number | null;
   budgetSpent: number;
   budgetRemaining: number | null;
@@ -240,7 +245,9 @@ export interface LendingRepayment {
 }
 
 export interface DashboardSummary {
-  totalBalance: number;
+  totalBalance: number; // Active balance (lent-out money already deducted)
+  totalLentOutstanding: number; // Money lent to people, still owed back
+  totalBalanceWithLent: number; // totalBalance + totalLentOutstanding
   periodIncome: number;
   periodExpenses: number;
   periodAllocated: number;

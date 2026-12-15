@@ -343,6 +343,17 @@ export default function FundsPage() {
                   >
                     {formatCurrency(calc.currentBalance, settings)}
                   </div>
+                  {(calc.lentOutstanding ?? 0) > 0 && (
+                    <div className="mt-1 text-[11px] font-semibold text-slate-500 space-y-0.5">
+                      <div>
+                        Total (incl. lent):{' '}
+                        <span className="text-slate-800">{formatCurrency(calc.totalBalanceWithLent ?? calc.currentBalance, settings)}</span>
+                      </div>
+                      <div className="text-amber-700">
+                        Lent out (not spent): {formatCurrency(calc.lentOutstanding, settings)}
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 {/* Lifetime Distributed & Spent for Causes */}

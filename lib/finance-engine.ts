@@ -10,6 +10,7 @@ import {
   AppSettings,
   DeficitFundInfo,
   CategoryLoan,
+  LendingEntry,
   TransactionPostBalance,
 } from '@/types/finance';
 import { parseISO, isWithinInterval, startOfMonth, endOfMonth } from 'date-fns';
@@ -208,7 +209,8 @@ export function calculateFinancialSummary(
   transactions: Transaction[],
   periodStart?: Date,
   periodEnd?: Date,
-  loans: CategoryLoan[] = []
+  loans: CategoryLoan[] = [],
+  lendings: LendingEntry[] = []
 ): DashboardSummary {
   const calculations: Record<string, FundCalculations> = {};
 
@@ -230,6 +232,8 @@ export function calculateFinancialSummary(
       totalInflows: 0,
       activeLoansBorrowed: 0,
       activeLoansLent: 0,
+      lentOutstanding: 0,
+      totalBalanceWithLent: (fund.openingBalance || 0) + (fund.manualBalanceAdjustment || 0),
       monthlyBudget: fund.monthlyBudget,
       budgetSpent: 0,
       budgetRemaining: fund.monthlyBudget,
@@ -313,6 +317,7 @@ export function calculateFinancialSummary(
   let totalBalance = 0;
   let totalDeficit = 0;
   let positiveWealth = 0;
+  let totalLentOutstanding = 0;
   const deficitFunds: DeficitFundInfo[] = [];
 
   for (const fund of funds) {
@@ -339,6 +344,15 @@ export function calculateFinancialSummary(
 
     calc.activeLoansBorrowed = Math.round(borrowed * 100) / 100;
     calc.activeLoansLent = Math.round(lent * 100) / 100;
+
+    // Money lent out to people from this fund that is still owed back.
+    // It was deducted from the active balance but isn't actually spent/lost.
+    const lentOut = (lendings || [])
+      .filter((l) => l.fundId === fund.id && (l.status === 'active' || l.status === 'partial'))
+      .reduce((sum, l) => sum + Math.max(0, l.remainingAmount ?? (l.amount - (l.amountRecovered || 0))), 0);
+    calc.lentOutstanding = Math.round(lentOut * 100) / 100;
+    calc.totalBalanceWithLent = Math.round((calc.currentBalance + calc.lentOutstanding) * 100) / 100;
+    totalLentOutstanding += calc.lentOutstanding;
 
     // Total Distributed & Reconciliation Tracking
     calc.totalDistributed = calc.lifetimeAllocated;
@@ -393,6 +407,8 @@ export function calculateFinancialSummary(
 
   return {
     totalBalance: Math.round(totalBalance * 100) / 100,
+    totalLentOutstanding: Math.round(totalLentOutstanding * 100) / 100,
+    totalBalanceWithLent: Math.round((totalBalance + totalLentOutstanding) * 100) / 100,
     periodIncome: Math.round(periodIncome * 100) / 100,
     periodExpenses: Math.round(periodExpenses * 100) / 100,
     periodAllocated: Math.round(periodAllocated * 100) / 100,
