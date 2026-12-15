@@ -843,13 +843,6 @@ export default function TrustLedgerPage() {
                         </button>
                       )}
                       <button
-                        onClick={() => setAdjusting({ kind: 'amanah', entry })}
-                        className="px-3 py-1.5 text-xs font-bold rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 flex items-center gap-1"
-                      >
-                        <span className="font-black">+/−</span>
-                        Add / Subtract
-                      </button>
-                      <button
                         onClick={() => { setEditingAmanah(entry); setShowAmanahModal(true); }}
                         className="px-3 py-1.5 text-xs font-bold rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center gap-1"
                       >
